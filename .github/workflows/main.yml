@@ -4,10 +4,6 @@ on:
   workflow_dispatch:
   push:
 
-permissions:
-  contents: read
-  actions: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -536,4 +532,5 @@ jobs:
                           }
 
                           double x = Mth.lerp(partial, p.xo, p.getX()) - cam.x;
-                          double y = Mth.lerp(partial, p.y
+                          double y = Mth.lerp(partial, p.yo, p.getY()) - cam.y;
+                         
