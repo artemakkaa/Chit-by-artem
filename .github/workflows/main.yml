@@ -1,0 +1,539 @@
+name: Build New PlayerESP
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Create PlayerESP mod project
+        run: |
+          mkdir -p src/main/java/com/example/playeresp
+          mkdir -p src/main/resources/META-INF
+          mkdir -p src/main/resources/assets/playeresp/lang
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  gradlePluginPortal()
+                  maven { url = 'https://maven.minecraftforge.net/' }
+              }
+          }
+          rootProject.name = 'playeresp'
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3G
+          minecraft_version=1.20.1
+          forge_version=47.3.0
+          mod_id=playeresp
+          mod_version=1.0.0
+          mod_group_id=com.example.playeresp
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+          }
+
+          version = mod_version
+          group = mod_group_id
+
+          base {
+              archivesName = mod_id
+          }
+
+          minecraft {
+              mappings channel: 'official', version: '1.20.1'
+          }
+
+          dependencies {
+              minecraft "net.minecraftforge:forge:1.20.1-47.3.0"
+          }
+
+          tasks.named('jar', Jar).configure {
+              finalizedBy 'reobfJar'
+          }
+          EOF
+
+          cat > src/main/resources/META-INF/mods.toml <<'EOF'
+          modLoader="javafml"
+          loaderVersion="[47,)"
+          license="MIT"
+
+          [[mods]]
+          modId="playeresp"
+          version="1.0.0"
+          displayName="Player ESP"
+          authors="PlayerESP"
+          description='''Player and Shulker ESP for Minecraft 1.20.1'''
+
+          [[dependencies.playeresp]]
+          modId="forge"
+          mandatory=true
+          versionRange="[47,)"
+          ordering="NONE"
+          side="CLIENT"
+
+          [[dependencies.playeresp]]
+          modId="minecraft"
+          mandatory=true
+          versionRange="[1.20.1,1.21)"
+          ordering="NONE"
+          side="CLIENT"
+          EOF
+
+          cat > src/main/resources/pack.mcmeta <<'EOF'
+          {
+            "pack": {
+              "description": "Player ESP",
+              "pack_format": 15
+            }
+          }
+          EOF
+
+          cat > src/main/resources/assets/playeresp/lang/en_us.json <<'EOF'
+          {
+            "key.categories.playeresp": "Player ESP",
+            "key.playeresp.toggle": "Toggle ESP",
+            "key.playeresp.menu": "Open ESP Menu"
+          }
+          EOF
+
+          cat > src/main/java/com/example/playeresp/PlayerEspMod.java <<'EOF'
+          package com.example.playeresp;
+
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod("playeresp")
+          public class PlayerEspMod {
+              public PlayerEspMod() {
+                  EspConfig.load();
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/playeresp/ClientKeys.java <<'EOF'
+          package com.example.playeresp;
+
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(
+              modid = "playeresp",
+              bus = Mod.EventBusSubscriber.Bus.MOD,
+              value = Dist.CLIENT
+          )
+          public class ClientKeys {
+              @SubscribeEvent
+              public static void register(RegisterKeyMappingsEvent event) {
+                  event.register(EspClient.TOGGLE);
+                  event.register(EspClient.MENU);
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/playeresp/EspConfig.java <<'EOF'
+          package com.example.playeresp;
+
+          import net.minecraftforge.fml.loading.FMLPaths;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.util.*;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class EspConfig {
+              private static final Path FILE =
+                  FMLPaths.CONFIGDIR.get().resolve("playeresp.properties");
+
+              public static int playerColor = 0xFFFF3030;
+              public static int shulkerColor = 0xFFB040FF;
+
+              public static boolean playersEnabled = true;
+              public static boolean shulkersEnabled = true;
+
+              public static final Map<String, Integer> teammates =
+                  new ConcurrentHashMap<>();
+
+              public static final int[] COLORS = {
+                  0xFFFF3030,
+                  0xFF30FF30,
+                  0xFF3080FF,
+                  0xFFFFFF30,
+                  0xFFFF30FF,
+                  0xFF30FFFF,
+                  0xFFFFFFFF,
+                  0xFFFFA030
+              };
+
+              public static void load() {
+                  try {
+                      Files.createDirectories(FILE.getParent());
+                      if (!Files.exists(FILE)) return;
+
+                      Properties p = new Properties();
+                      try (InputStream in = Files.newInputStream(FILE)) {
+                          p.load(in);
+                      }
+
+                      playerColor = Integer.parseUnsignedInt(
+                          p.getProperty("playerColor", "FFFF3030"), 16);
+
+                      shulkerColor = Integer.parseUnsignedInt(
+                          p.getProperty("shulkerColor", "FFB040FF"), 16);
+
+                      playersEnabled = Boolean.parseBoolean(
+                          p.getProperty("playersEnabled", "true"));
+
+                      shulkersEnabled = Boolean.parseBoolean(
+                          p.getProperty("shulkersEnabled", "true"));
+
+                      for (String key : p.stringPropertyNames()) {
+                          if (key.startsWith("team.")) {
+                              String name = key.substring(5);
+                              teammates.put(name.toLowerCase(),
+                                  (int) Long.parseLong(p.getProperty(key), 16));
+                          }
+                      }
+                  } catch (Exception e) {
+                      e.printStackTrace();
+                  }
+              }
+
+              public static void save() {
+                  try {
+                      Properties p = new Properties();
+
+                      p.setProperty("playerColor",
+                          String.format("%08X", playerColor));
+
+                      p.setProperty("shulkerColor",
+                          String.format("%08X", shulkerColor));
+
+                      p.setProperty("playersEnabled",
+                          String.valueOf(playersEnabled));
+
+                      p.setProperty("shulkersEnabled",
+                          String.valueOf(shulkersEnabled));
+
+                      teammates.forEach((name, color) ->
+                          p.setProperty("team." + name,
+                              String.format("%08X", color)));
+
+                      Files.createDirectories(FILE.getParent());
+
+                      try (OutputStream out = Files.newOutputStream(FILE)) {
+                          p.store(out, "Player ESP Settings");
+                      }
+                  } catch (Exception e) {
+                      e.printStackTrace();
+                  }
+              }
+
+              public static int nextColor(int current) {
+                  for (int i = 0; i < COLORS.length; i++) {
+                      if (COLORS[i] == current) {
+                          return COLORS[(i + 1) % COLORS.length];
+                      }
+                  }
+                  return COLORS[0];
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/playeresp/EspMenu.java <<'EOF'
+          package com.example.playeresp;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.components.EditBox;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class EspMenu extends Screen {
+              private EditBox nickname;
+              private String message = "Enter teammate nickname";
+
+              public EspMenu() {
+                  super(Component.literal("Player ESP Settings"));
+              }
+
+              @Override
+              protected void init() {
+                  int x = width / 2 - 100;
+                  int y = height / 2 - 105;
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Players: " +
+                          (EspConfig.playersEnabled ? "ON" : "OFF")),
+                      b -> {
+                          EspConfig.playersEnabled = !EspConfig.playersEnabled;
+                          EspConfig.save();
+                          b.setMessage(Component.literal("Players: " +
+                              (EspConfig.playersEnabled ? "ON" : "OFF")));
+                      }).bounds(x, y, 200, 20).build());
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Shulkers: " +
+                          (EspConfig.shulkersEnabled ? "ON" : "OFF")),
+                      b -> {
+                          EspConfig.shulkersEnabled = !EspConfig.shulkersEnabled;
+                          EspConfig.save();
+                          b.setMessage(Component.literal("Shulkers: " +
+                              (EspConfig.shulkersEnabled ? "ON" : "OFF")));
+                      }).bounds(x, y + 25, 200, 20).build());
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Player color: " + color(EspConfig.playerColor)),
+                      b -> {
+                          EspConfig.playerColor =
+                              EspConfig.nextColor(EspConfig.playerColor);
+                          EspConfig.save();
+                          b.setMessage(Component.literal(
+                              "Player color: " + color(EspConfig.playerColor)));
+                      }).bounds(x, y + 50, 200, 20).build());
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Shulker color: " + color(EspConfig.shulkerColor)),
+                      b -> {
+                          EspConfig.shulkerColor =
+                              EspConfig.nextColor(EspConfig.shulkerColor);
+                          EspConfig.save();
+                          b.setMessage(Component.literal(
+                              "Shulker color: " + color(EspConfig.shulkerColor)));
+                      }).bounds(x, y + 75, 200, 20).build());
+
+                  nickname = new EditBox(
+                      font, x, y + 105, 200, 20,
+                      Component.literal("Nickname"));
+
+                  nickname.setMaxLength(32);
+                  nickname.setHint(Component.literal("Player nickname"));
+                  addRenderableWidget(nickname);
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Add teammate"),
+                      b -> {
+                          String name = nickname.getValue().trim();
+
+                          if (!name.isEmpty()) {
+                              EspConfig.teammates.put(
+                                  name.toLowerCase(),
+                                  0xFF30FF30
+                              );
+                              EspConfig.save();
+                              message = "Added: " + name;
+                          } else {
+                              message = "Enter a nickname!";
+                          }
+                      }).bounds(x, y + 130, 200, 20).build());
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Change teammate color"),
+                      b -> {
+                          String name = nickname.getValue().trim().toLowerCase();
+
+                          if (EspConfig.teammates.containsKey(name)) {
+                              int color = EspConfig.nextColor(
+                                  EspConfig.teammates.get(name)
+                              );
+                              EspConfig.teammates.put(name, color);
+                              EspConfig.save();
+                              message = name + ": " + color(color);
+                          } else {
+                              message = "Teammate not found";
+                          }
+                      }).bounds(x, y + 155, 200, 20).build());
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Remove teammate"),
+                      b -> {
+                          String name = nickname.getValue().trim().toLowerCase();
+                          EspConfig.teammates.remove(name);
+                          EspConfig.save();
+                          message = "Removed: " + name;
+                      }).bounds(x, y + 180, 200, 20).build());
+
+                  addRenderableWidget(Button.builder(
+                      Component.literal("Close"),
+                      b -> onClose()
+                  ).bounds(x, y + 210, 200, 20).build());
+              }
+
+              private static String color(int c) {
+                  return String.format("#%06X", c & 0xFFFFFF);
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mx, int my, float pt) {
+                  renderBackground(g);
+                  g.drawCenteredString(font, title, width / 2,
+                      height / 2 - 125, 0xFFFFFF);
+                  super.render(g, mx, my, pt);
+                  g.drawCenteredString(font, message, width / 2,
+                      height / 2 + 120, 0xFFFFFF);
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/playeresp/EspClient.java <<'EOF'
+          package com.example.playeresp;
+
+          import com.mojang.blaze3d.platform.InputConstants;
+          import com.mojang.blaze3d.systems.RenderSystem;
+          import com.mojang.blaze3d.vertex.*;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.player.AbstractClientPlayer;
+          import net.minecraft.client.renderer.GameRenderer;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.world.level.block.ShulkerBoxBlock;
+          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.util.Mth;
+          import net.minecraft.network.chat.Component;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.RenderLevelStageEvent;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import org.joml.Matrix4f;
+          import org.lwjgl.glfw.GLFW;
+
+          import java.util.*;
+
+          @Mod.EventBusSubscriber(
+              modid = "playeresp",
+              bus = Mod.EventBusSubscriber.Bus.FORGE,
+              value = Dist.CLIENT
+          )
+          public class EspClient {
+
+              public static final KeyMapping TOGGLE =
+                  new KeyMapping("key.playeresp.toggle",
+                      InputConstants.Type.KEYSYM,
+                      GLFW.GLFW_KEY_R,
+                      "key.categories.playeresp");
+
+              public static final KeyMapping MENU =
+                  new KeyMapping("key.playeresp.menu",
+                      InputConstants.Type.KEYSYM,
+                      GLFW.GLFW_KEY_J,
+                      "key.categories.playeresp");
+
+              private static boolean enabled = true;
+
+              private static final List<BlockPos> shulkerPositions =
+                  new ArrayList<>();
+
+              private static int scanTimer = 0;
+              private static net.minecraft.client.multiplayer.ClientLevel lastLevel;
+
+              private record BoxEntry(double minX, double minY, double minZ,
+                                     double maxX, double maxY, double maxZ, int color) {}
+
+              @SubscribeEvent
+              public static void tick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END) return;
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  while (TOGGLE.consumeClick()) {
+                      enabled = !enabled;
+
+                      if (mc.player != null) {
+                          mc.player.displayClientMessage(
+                              Component.literal("Player ESP: " +
+                                  (enabled ? "ON" : "OFF")), true);
+                      }
+                  }
+
+                  while (MENU.consumeClick()) {
+                      if (mc.screen == null) {
+                          mc.setScreen(new EspMenu());
+                      }
+                  }
+
+                  if (mc.level != lastLevel) {
+                      lastLevel = mc.level;
+                      shulkerPositions.clear();
+                      scanTimer = 0;
+                  }
+
+                  if (mc.level != null && mc.player != null &&
+                      EspConfig.shulkersEnabled && ++scanTimer >= 10) {
+                      scanTimer = 0;
+                      scanShulkers(mc);
+                  }
+              }
+
+              private static void scanShulkers(Minecraft mc) {
+                  shulkerPositions.clear();
+
+                  BlockPos center = mc.player.blockPosition();
+                  BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+                  int radius = 16;
+                  int vertical = 8;
+
+                  for (int x = -radius; x <= radius; x++) {
+                      for (int y = -vertical; y <= vertical; y++) {
+                          for (int z = -radius; z <= radius; z++) {
+                              pos.set(center.getX() + x,
+                                  center.getY() + y,
+                                  center.getZ() + z);
+
+                              if (mc.level.getBlockState(pos).getBlock()
+                                  instanceof ShulkerBoxBlock) {
+                                  shulkerPositions.add(pos.immutable());
+                              }
+                          }
+                      }
+                  }
+              }
+
+              @SubscribeEvent
+              public static void render(RenderLevelStageEvent event) {
+                  if (!enabled ||
+                      event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
+                      return;
+                  }
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  if (mc.level == null || mc.player == null) return;
+
+                  Vec3 cam = event.getCamera().getPosition();
+                  float partial = event.getPartialTick();
+                  Matrix4f matrix = event.getPoseStack().last().pose();
+
+                  List<BoxEntry> boxes = new ArrayList<>();
+
+                  if (EspConfig.playersEnabled) {
+                      for (AbstractClientPlayer p : mc.level.players()) {
+                          if (p == mc.player || !p.isAlive() || p.isSpectator()) {
+                              continue;
+                          }
+
+                          double x = Mth.lerp(partial, p.xo, p.getX()) - cam.x;
+                          double y = Mth.lerp(partial, p.y
